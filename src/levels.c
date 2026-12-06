@@ -24,10 +24,50 @@ int cmd_levels(const char *csv_path) {
         "working_set_bytes,ns_per_access,cycles_per_access,reps");
     if (csv_path && !csv) return 1;
 
-    /* TODO: for ws = 1024; ws <= 256MiB; ws *= 1.25 ... */
-    (void)csv;
+    const size_t stride = 64;
+    const size_t min_ws = 1024;
+    const size_t max_ws = 256u * 1024u * 1024u;
+    const size_t min_accesses = 16u * 1024u * 1024u;
+    const double assumed_ghz = 2.5;
+    const int reps = 5;
 
-    fprintf(stderr, "cmd_levels: not implemented yet\n");
+    for (double ws_d = (double)min_ws; ws_d <= (double)max_ws; ws_d *= 1.25) {
+        size_t ws = (size_t)ws_d;
+        if (ws > max_ws) break;
+
+        size_t n_nodes = ws / stride;
+        if (n_nodes < 2) continue;
+
+        size_t alloc_size = n_nodes * stride;
+        if (alloc_size < 4096) alloc_size = 4096;
+
+        void *buf = alloc_aligned(4096, alloc_size);
+        if (!buf) {
+            fprintf(stderr, "Memory allocation failed for %zu bytes\n", ws);
+            if (csv) fclose(csv);
+            return 1;
+        }
+
+        void *start = build_chain(buf, n_nodes, stride);
+        if (!start) {
+            fprintf(stderr, "Could not build pointer chain for %zu bytes\n", ws);
+            free_aligned(buf);
+            if (csv) fclose(csv);
+            return 1;
+        }
+
+        size_t accesses = n_nodes < min_accesses ? min_accesses : n_nodes;
+        double ns = chase_ns_per_access(start, accesses);
+        double cycles = ns * assumed_ghz;
+
+        printf("%zu,%.3f,%.3f,%d\n", ws, ns, cycles, reps);
+        if (csv) {
+            fprintf(csv, "%zu,%.3f,%.3f,%d\n", ws, ns, cycles, reps);
+        }
+
+        free_aligned(buf);
+    }
+
     if (csv) fclose(csv);
-    return 1;
+    return 0;
 }
