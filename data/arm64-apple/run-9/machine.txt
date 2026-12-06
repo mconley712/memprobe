@@ -1,0 +1,25 @@
+label=arm64-apple
+runner_os=macOS
+runner_arch=ARM64
+run_number=9
+commit=c26595be74c62f3e4f5b276b65c7ed5cef947b95
+date_utc=2026-12-06T22:47:35Z
+nproc=5
+--- OS view of the cache hierarchy ---
+LEVEL      TYPE       SIZE(B)      LINE(B)   
+(no sysfs cache data; on macOS run: sysctl -a | grep cachesize)
+hw.perflevel0.physicalcpu: 5
+hw.perflevel0.physicalcpu_max: 5
+hw.perflevel0.logicalcpu: 5
+hw.perflevel0.logicalcpu_max: 5
+hw.perflevel0.l1icachesize: 131072
+hw.perflevel0.l1dcachesize: 65536
+hw.perflevel0.l2cachesize: 4194304
+hw.perflevel0.cpusperl2: 5
+hw.perflevel0.name: Standard
+hw.cachesize: 2136178688 65536 4194304 0 0 0 0 0 0 0
+hw.cachelinesize: 128
+hw.l1icachesize: 131072
+hw.l1dcachesize: 65536
+hw.l2cachesize: 4194304
+hw.nperflevels: 1
