@@ -3,8 +3,12 @@
  *
  *  Two functions. Everything else in the repository already works.
  * ======================================================================== */
+ #define _POSIX_C_SOURCE 200809L
+
 #include "memprobe.h"
 #include <stdlib.h>
+
+#include <time.h>
 
 /* -----------------------------------------------------------------------
  *  TODO 1 -- build_chain
@@ -27,9 +31,44 @@
  *
  *  RETURNS: a pointer to any node in the cycle (the starting point).
  * -------------------------------------------------------------------- */
-void *build_chain(void *buf, size_t n_nodes, size_t stride) {
-    (void)buf; (void)n_nodes; (void)stride;
-    return NULL;   /* <-- replace */
+    
+void *build_chain(void *buf, size_t n_nodes, size_t stride)
+{
+    if (n_nodes == 0) {
+        return NULL;
+    }
+
+    static int rng_ready = 0;
+    if (!rng_ready) {
+        srand((unsigned int)time(NULL));
+        rng_ready = 1;
+    }
+
+    void **nodes = malloc(n_nodes * sizeof(void *));
+    if (nodes == NULL) {
+        return NULL;
+    }
+
+    for (size_t x = 0; x < n_nodes; x++) {
+        nodes[x] = (char *)buf + x * stride;
+    }
+
+    for (size_t x = n_nodes - 1; x > 0; x--) {
+        size_t y = (size_t)rand() % x;
+
+        void *temp = nodes[x];
+        nodes[x] = nodes[y];
+        nodes[y] = temp;
+    }
+
+    for (size_t x = 0; x < n_nodes; x++) {
+        *(void **)nodes[x] = nodes[(x + 1) % n_nodes];
+    }
+
+    void *start = nodes[0];
+    free(nodes);
+
+    return start;
 }
 
 /* -----------------------------------------------------------------------
@@ -61,7 +100,45 @@ void *build_chain(void *buf, size_t n_nodes, size_t stride) {
  *     scheduling only ever ADD time, so the minimum is the closest you
  *     get to the true cost. An average measures the noise too.
  * -------------------------------------------------------------------- */
-double chase_ns_per_access(void *start, size_t n_accesses) {
-    (void)start; (void)n_accesses;
-    return 0.0;   /* <-- replace */
+
+double chase_ns_per_access(void *start, size_t n_accesses)
+{
+    if (n_accesses == 0 || start == NULL) {
+        return 0.0;
+    }
+
+    void *p = start;
+
+    for (size_t x = 0; x < n_accesses; x++) {
+        p = *(void **)p;
+    }
+
+    double best_time = 0.0;
+
+    for (int x = 0; x < 5; x++) {
+        p = start;
+        struct timespec begin, end;
+
+        clock_gettime(CLOCK_MONOTONIC, &begin);
+
+        for (size_t y = 0; y < n_accesses; y++) {
+            p = *(void **)p;
+        }
+
+        __asm__ volatile("" : : "r"(p) : "memory");
+
+        clock_gettime(CLOCK_MONOTONIC, &end);
+
+        double elapsed = (double)(end.tv_sec - begin.tv_sec) * 1e9
+                       + (double)(end.tv_nsec - begin.tv_nsec);
+
+        double time_per_access = elapsed / (double)n_accesses;
+
+        if (x == 0 || time_per_access < best_time) {
+            best_time = time_per_access;
+        }
+    }
+
+    return best_time;
 }
+

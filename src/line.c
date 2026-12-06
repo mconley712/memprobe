@@ -13,18 +13,54 @@
  *
  *  WRITE one CSV row per stride:   stride_bytes,ns_per_access,reps
  * ======================================================================== */
+
 #include "memprobe.h"
 #include <stdlib.h>
 
-int cmd_line(const char *csv_path) {
+int cmd_line(const char *csv_path)
+{
     FILE *csv = open_csv(csv_path, "stride_bytes,ns_per_access,reps");
-    if (csv_path && !csv) return 1;
+    if (csv_path && !csv) {
+        return 1;
+    }
 
-    /* TODO: for stride in 4,8,...,1024 -- allocate, build_chain,
-     *       chase_ns_per_access, print and write a row.           */
-    (void)csv;
+    size_t buffer_size = 256u * 1024u * 1024u;
 
-    fprintf(stderr, "cmd_line: not implemented yet\n");
-    if (csv) fclose(csv);
-    return 1;
+    for (size_t stride = 4; stride <= 1024; stride *= 2) {
+        size_t n_nodes = buffer_size / stride;
+
+        void *buffer = alloc_aligned(4096, buffer_size);
+        if (buffer == NULL) {
+            fprintf(stderr, "Memory allocation failed\n");
+            if (csv) {
+                fclose(csv);
+            }
+            return 1;
+        }
+
+        void *start = build_chain(buffer, n_nodes, stride);
+        if (start == NULL) {
+            fprintf(stderr, "Could not build pointer chain\n");
+            free_aligned(buffer);
+            if (csv) {
+                fclose(csv);
+            }
+            return 1;
+        }
+
+        double ns = chase_ns_per_access(start, n_nodes);
+
+        printf("%zu,%.3f,5\n", stride, ns);
+        if (csv) {
+            fprintf(csv, "%zu,%.3f,5\n", stride, ns);
+        }
+
+        free_aligned(buffer);
+    }
+
+    if (csv) {
+        fclose(csv);
+    }
+
+    return 0;
 }
