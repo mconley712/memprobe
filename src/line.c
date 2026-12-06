@@ -15,50 +15,56 @@
  * ======================================================================== */
 
 #include "memprobe.h"
+#include <stdio.h>
 #include <stdlib.h>
 
 int cmd_line(const char *csv_path)
 {
     FILE *csv = open_csv(csv_path, "stride_bytes,ns_per_access,reps");
-    if (csv_path && !csv) {
+    if (csv_path != NULL && csv == NULL) {
         return 1;
     }
 
-    size_t buffer_size = 256u * 1024u * 1024u;
+    const size_t buffer_size = 256u * 1024u * 1024u;
+    const size_t min_accesses = 16u * 1024u * 1024u;
 
-    for (size_t stride = 4; stride <= 1024; stride *= 2) {
+    void *buffer = alloc_aligned(4096, buffer_size);
+    if (buffer == NULL) {
+        fprintf(stderr, "Memory allocation failed\n");
+        if (csv != NULL) {
+            fclose(csv);
+        }
+        return 1;
+    }
+
+    for (size_t stride = sizeof(void *); stride <= 1024; stride *= 2) {
         size_t n_nodes = buffer_size / stride;
-
-        void *buffer = alloc_aligned(4096, buffer_size);
-        if (buffer == NULL) {
-            fprintf(stderr, "Memory allocation failed\n");
-            if (csv) {
-                fclose(csv);
-            }
-            return 1;
+        if (n_nodes == 0) {
+            continue;
         }
 
         void *start = build_chain(buffer, n_nodes, stride);
         if (start == NULL) {
             fprintf(stderr, "Could not build pointer chain\n");
             free_aligned(buffer);
-            if (csv) {
+            if (csv != NULL) {
                 fclose(csv);
             }
             return 1;
         }
 
-        double ns = chase_ns_per_access(start, n_nodes);
+        size_t accesses = n_nodes < min_accesses ? min_accesses : n_nodes;
+        double ns = chase_ns_per_access(start, accesses);
 
         printf("%zu,%.3f,5\n", stride, ns);
-        if (csv) {
+        if (csv != NULL) {
             fprintf(csv, "%zu,%.3f,5\n", stride, ns);
         }
-
-        free_aligned(buffer);
     }
 
-    if (csv) {
+    free_aligned(buffer);
+
+    if (csv != NULL) {
         fclose(csv);
     }
 

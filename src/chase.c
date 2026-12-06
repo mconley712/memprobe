@@ -34,7 +34,7 @@
     
 void *build_chain(void *buf, size_t n_nodes, size_t stride)
 {
-    if (n_nodes == 0) {
+    if (buf == NULL || n_nodes == 0 || stride < sizeof(void *)) {
         return NULL;
     }
 
@@ -53,6 +53,8 @@ void *build_chain(void *buf, size_t n_nodes, size_t stride)
         nodes[x] = (char *)buf + x * stride;
     }
 
+    /* Sattolo's algorithm: swap with a strictly smaller index (0..x-1)
+     * so every node belongs to one single cycle covering all n_nodes. */
     for (size_t x = n_nodes - 1; x > 0; x--) {
         size_t y = (size_t)rand() % x;
 
@@ -109,9 +111,11 @@ double chase_ns_per_access(void *start, size_t n_accesses)
 
     void *p = start;
 
+    /* Warm up all accesses once before timing to fault pages and warm caches. */
     for (size_t x = 0; x < n_accesses; x++) {
         p = *(void **)p;
     }
+    __asm__ volatile("" : : "r"(p) : "memory");
 
     double best_time = 0.0;
 
@@ -141,4 +145,3 @@ double chase_ns_per_access(void *start, size_t n_accesses)
 
     return best_time;
 }
-
