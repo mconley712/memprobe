@@ -1,0 +1,112 @@
+# memprobe: Measuring Memory Hierarchies Across Three Processor Architectures
+
+Madison Conley · CS 321 · Fall 2026 · https://github.com/mconley712/memprobe
+
+## 1. What I measured and how
+
+This project measures memory hierarchy behavior across three processor targets—`x86_64-linux`, `arm64-linux`, and `arm64-apple`—using GitHub Actions runners rather than a local workstation. All timing data comes from repeated executions of two complementary sweeps driven by the pointer-chasing implementation in `src/chase.c`:
+
+- **Stride sweep (`line`):** Steps through a buffer using increasing byte strides (`4, 8, 16` up to `1024` bytes) to observe how average access latency changes as consecutive accesses cross cache line boundaries. When the stride is smaller than a cache line, multiple accesses share the same fetched cache line and hit quickly; once the stride meets or exceeds the cache line size, each step fetches a separate line and per-access latency levels off onto a plateau.
+- **Working-set sweep (`levels`):** Expands the active working set from small sizes (`1 KiB`) up to large footprints (`256 MiB`) using a `1.25x` growth factor at each step. A `1.25x` step provides finer resolution around smaller cache capacities (such as L1 data caches) than doubling would. As the working set outgrows each cache level, capacity misses push accesses into slower tiers and main memory (DRAM), producing a multi-step staircase of plateaus separated by upward knees.
+
+### Why the pointer chain is random and cyclic
+
+A sequential or constant-stride traversal lets modern CPUs trigger hardware stream and stride prefetchers, fetching upcoming blocks before demand loads execute and hiding true memory latency. In addition, an optimizing compiler (`-O2`) can eliminate or hoist loop work if results do not appear observable. Building a single cyclic permutation with **Sattolo's algorithm** in `src/chase.c` links every node into one continuous loop (`n` steps before returning to the start) in pseudorandom order. Because each iteration loads the address of the next pointer (`p = (void **)*p;`), hardware prefetchers cannot predict the next address from a simple stride, and each load depends on the previous load's value. Warming up every node once before timing avoids counting initial page faults in the measured loop, and an inline assembly barrier (`__asm__ volatile("" : : "r"(p) : "memory")`) after the loop prevents the compiler from treating the pointer chase as dead code.
+
+### Why minimum rather than mean
+
+On shared virtualized cloud runners, background operating-system work, hypervisor scheduling, interrupts, and co-located workloads only add extra time—they never make physical memory faster than the hardware allows. Taking the **minimum** across at least five timed repetitions inside a measurement isolates the lowest-interference execution closest to actual hardware latency, whereas taking the **mean** blends transient scheduling delays into the result. Across separate workflow runs, `scripts/analyze.py` summarizes the **median** trajectory with a **shaded band** showing the observed spread across runs so run-to-run variability remains visible.
+
+### Runs collected and when
+
+Measurements were collected through the GitHub Actions `measure` workflow and pooled in `site/summary.md` across **7 runs** for `arm64-apple` (`run-9`, `run-11`, and `run-16` through `run-20`), **8 runs** for `arm64-linux` (`run-9`, `run-11`, and `run-15` through `run-20`), and **8 runs** for `x86_64-linux` (`run-9`, `run-11`, and `run-15` through `run-20`). Those committed measurement runs were recorded between **December 6, 2026 (`2026-12-06 22:54:25 +0000`)** and **December 8, 2026 (`2026-12-08 03:48:56 +0000`)**.
+
+---
+
+## 2. Results
+
+Pooled metrics from `site/summary.md` across all committed runs are summarized below (`Line size` should be confirmed against `data/*/run-9/line.csv` before final push):
+
+| Architecture | Runs | Line size | First knee | Fastest | Slowest | Ratio | Worst run-to-run spread |
+| :--- | ---: | :--- | :--- | ---: | ---: | ---: | :--- |
+| `x86_64-linux` | 8 | 64 B (verify in `line.csv`) | 28.4 KiB | 1.19 ns | 144.7 ns | 121.4 | 4.4x |
+| `arm64-linux` | 8 | 64 B (verify in `line.csv`) | 11.5 MiB | 1.18 ns | 134.7 ns | 114.2 | 20.3x |
+| `arm64-apple` | 7 | 128 B (verify in `line.csv`) | 3.0 MiB | 1.06 ns | 155.3 ns | 145.8 | 17.9x |
+
+### `x86_64-linux`
+
+![x86_64-linux stride sweep](site/plots/x86_64-linux-line.png)
+![x86_64-linux working-set sweep](site/plots/x86_64-linux-levels.png)
+
+Across **8 runs**, `x86_64-linux` achieved a fastest access time of **1.19 ns** and a slowest access time of **144.7 ns**, a **121.4x** ratio from fastest to slowest. Its first capacity knee occurred at **28.4 KiB**, consistent with spilling past a small per-core L1 data cache into larger cache tiers before reaching off-chip DRAM latencies near **144.7 ns**. Among the three targets, `x86_64-linux` showed the smallest worst run-to-run spread at **4.4x**.
+
+### `arm64-linux`
+
+![arm64-linux stride sweep](site/plots/arm64-linux-line.png)
+![arm64-linux working-set sweep](site/plots/arm64-linux-levels.png)
+
+Across **8 runs**, `arm64-linux` recorded a fastest access time of **1.18 ns** and a slowest access time of **134.7 ns**, a **114.2x** ratio. Its first detected knee appeared much higher at **11.5 MiB**, and it exhibited the largest worst run-to-run spread across all three architectures at **20.3x**, indicating substantial variation across runs on shared Arm Linux cloud instances.
+
+### `arm64-apple`
+
+![arm64-apple stride sweep](site/plots/arm64-apple-line.png)
+![arm64-apple working-set sweep](site/plots/arm64-apple-levels.png)
+
+Across **7 runs**, `arm64-apple` recorded the fastest overall access time at **1.06 ns** and the slowest overall access time at **155.3 ns**, giving the widest fastest-to-slowest ratio at **145.8**. Its first knee appeared at **3.0 MiB**, with a worst run-to-run spread of **17.9x**.
+
+![Cross-architecture comparison](site/plots/comparison.png)
+
+---
+
+## 3. Comparison
+
+Comparing the three architectures across `site/summary.md` and `site/plots/comparison.png` shows both shared trends and notable differences:
+
+- **Hierarchy behavior and knees:** `x86_64-linux` shows an early first knee at **28.4 KiB**, fitting a compact private L1 data cache boundary before stepping through deeper cache levels toward **144.7 ns**. By contrast, `arm64-apple` has its first knee at **3.0 MiB** and `arm64-linux` at **11.5 MiB**, with `arm64-apple` reaching **155.3 ns** at the upper end and `arm64-linux` topping out at **134.7 ns**. Apple Silicon's large per-cluster L2 cache and lack of a traditional separate L3 cache tier—paired with different multi-level cache structures on x86-64 and Arm server cores—produce noticeably different curve shapes across working-set sizes.
+- **Lowest latency at each end:** Small-working-set latencies cluster closely between **1.06 ns** (`arm64-apple`), **1.18 ns** (`arm64-linux`), and **1.19 ns** (`x86_64-linux`), with `arm64-apple` slightly faster at the bottom end. At the slow end, `arm64-linux` (**134.7 ns**) is lower than `x86_64-linux` (**144.7 ns**) and `arm64-apple` (**155.3 ns**).
+- **Genuine design differences vs. measurement noise:** Cache line granularity (`64 B` on standard x86-64 and many Arm server designs vs. `128 B` on Apple Silicon) and multi-level cache organization reflect real hardware design choices. Conversely, the huge contrast in worst run-to-run spread—**4.4x** on `x86_64-linux` versus **17.9x** on `arm64-apple` and **20.3x** on `arm64-linux`—strongly reflects shared virtual-machine contention and noisy-neighbor interference across runs rather than an inherent inability of Arm hardware to run predictably on dedicated silicon.
+
+---
+
+## 4. Average memory access time
+
+Following Null & Lobur (§6.4), Average Memory Access Time (AMAT) is given by:
+
+$$\text{AMAT} = \text{Hit Time} + \text{Miss Rate} \times \text{Miss Penalty}$$
+
+Using `x86_64-linux` as an example with **Hit Time = 1.19 ns** (fastest measured latency) and **Miss Penalty = 144.7 ns** (slowest measured latency), and assuming a **5% miss rate** ($\text{Miss Rate} = 0.05$, or a 95% hit rate):
+
+$$\text{AMAT} = 1.19\text{ ns} + (0.05 \times 144.7\text{ ns}) = 1.19\text{ ns} + 7.235\text{ ns} = 8.425\text{ ns}$$
+
+At a nominal **2.5 GHz** clock ($0.4\text{ ns}$ per cycle), **1.19 ns** is roughly **2.98 cycles**, **144.7 ns** is roughly **361.75 cycles**, and an **8.425 ns** AMAT corresponds to roughly **21.06 cycles**.
+
+### Sensitivity to the hit-rate assumption
+
+Because the miss penalty (**144.7 ns**) is **121.4x** larger than the **1.19 ns** hit time, AMAT is highly sensitive to the assumed hit rate (and therefore miss rate):
+
+| Assumed Hit Rate | Assumed Miss Rate | `x86_64-linux` AMAT (ns) | Approx. Cycles @ 2.5 GHz |
+| ---: | ---: | ---: | ---: |
+| 99% | 0.01 | 2.64 ns | 6.59 |
+| 95% | 0.05 | 8.43 ns | 21.06 |
+| 90% | 0.10 | 15.66 ns | 39.15 |
+| 80% | 0.20 | 30.13 ns | 75.33 |
+
+Even a drop from a 95% to a 90% hit rate nearly doubles AMAT (from **8.43 ns** to **15.66 ns**), showing how quickly cache misses inflate average access time once working sets exceed fast cache capacity.
+
+---
+
+## 5. What these measurements cannot support
+
+Because these experiments ran on shared GitHub Actions virtual machines rather than dedicated bare-metal machines, the shaded bands in `site/plots/` are essential evidence of what the data can and cannot prove:
+
+- **Solid conclusions:** The overall separation between fast small-working-set accesses (**1.06–1.19 ns**) and slow large-working-set accesses (**134.7–155.3 ns**, ratios of **114.2** to **145.8**) is clear across all 23 runs, and cache line boundaries (`64 B` vs. `128 B`) are structural properties of the hardware.
+- **Suggestive conclusions:** In `site/plots/comparison.png` and the individual `levels` plots, the shaded bands stay relatively narrow on the left where small working sets fit in lower caches, but widen dramatically on the right in larger/shared cache and DRAM regions—aligning with worst run-to-run spreads of **4.4x** (`x86_64-linux`), **17.9x** (`arm64-apple`), and **20.3x** (`arm64-linux`). Exact knee positions (`28.4 KiB`, `3.0 MiB`, `11.5 MiB`) and upper-end latencies are suggestive because neighboring tenants sharing the host CPU and last-level cache can evict lines or perturb timing between runs.
+- **Claims needing dedicated hardware we do not have:** Exact physical cache capacities, set associativity, hardware prefetcher behavior, exact per-core clock speeds at the moment of measurement, and hardware performance counter (PMC) miss counts cannot be established from shared VM wall-clock measurements alone without bare-metal access and hardware counters.
+
+---
+
+## 6. References
+
+1. Null, L., & Lobur, J. *The Essentials of Computer Organization and Architecture* (Null, §§6.1–6.4, including AMAT).
+2. Bryant, R. E., & O'Hallaron, D. R. *Computer Systems: A Programmer's Perspective* (CS:APP, §§6.1–6.2 and §6.6).
+3. Sattolo, S. (1986). An algorithm to generate a random cyclic permutation. *Information Processing Letters*, 22(6), 315–317. https://doi.org/10.1016/0020-0190(86)90073-6
