@@ -21,4 +21,10 @@ Nothing to install. Fork this repository (keep it public), then:
 `src/chase.c` — the pointer-chain builder and the timed loop.
 Everything else came with the template.
 
-<!-- TODO: cite Sattolo's algorithm; disclose any AI use per the syllabus. -->
+## References
+
+- Sattolo, S. (1986). An algorithm to generate a random cyclic permutation. *Information Processing Letters*, 22(6), 315–317. https://doi.org/10.1016/0020-0190(86)90073-6 — Used in `src/chase.c` to link every node in the working set into a single random cycle.
+
+## AI Assistance Disclosure
+
+AI assistance was used to troubleshoot GitHub Actions workflow configuration, Git commands, and data inspection steps, as well as to structure and format `REPORT.md`.
