@@ -24,10 +24,11 @@ int cmd_line(const char *csv_path)
     if (csv_path != NULL && csv == NULL) {
         return 1;
     }
-
+    // 256 MiB: bigger than any cache, so every hop goes to slow main memory
     const size_t buffer_size = 256u * 1024u * 1024u;
     const size_t min_accesses = 16u * 1024u * 1024u;
-
+ 
+    // Ask for the big chunk ONE time and reuse it
     void *buffer = alloc_aligned(4096, buffer_size);
     if (buffer == NULL) {
         fprintf(stderr, "Memory allocation failed\n");
@@ -36,15 +37,16 @@ int cmd_line(const char *csv_path)
         }
         return 1;
     }
-
+    // Gap between pieces: 8, 16, 32, ... 1024 bytes
+    // (starts at 8 because each piece must hold an 8-byte address)
     for (size_t stride = sizeof(void *); stride <= 1024; stride *= 2) {
-        size_t n_nodes = buffer_size / stride;
+        size_t n_nodes = buffer_size / stride; // smaller gap = more pieces
         if (n_nodes == 0) {
             continue;
         }
-
+        // Re-link the same memory in random order with this gap
         void *start = build_chain(buffer, n_nodes, stride);
-        if (start == NULL) {
+        if (start == NULL) {                                // failed: clean up, quit
             fprintf(stderr, "Could not build pointer chain\n");
             free_aligned(buffer);
             if (csv != NULL) {
@@ -52,17 +54,19 @@ int cmd_line(const char *csv_path)
             }
             return 1;
         }
+             // 16M hops, or one trip through every piece
+        size_t accesses = n_nodes < min_accesses ? min_accesses : n_nodes;   // show on screen (5 = reps label)
 
-        size_t accesses = n_nodes < min_accesses ? min_accesses : n_nodes;
+        // Time it: average nanoseconds per hop
         double ns = chase_ns_per_access(start, accesses);
 
         printf("%zu,%.3f,5\n", stride, ns);
         if (csv != NULL) {
             fprintf(csv, "%zu,%.3f,5\n", stride, ns);
         }
-    }
+    }                       // buffer is NOT freed here; the next gap size reuses it
 
-    free_aligned(buffer);
+    free_aligned(buffer);     // free once, after all tests are done
 
     if (csv != NULL) {
         fclose(csv);

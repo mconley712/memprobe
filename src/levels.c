@@ -19,53 +19,60 @@
 #include "memprobe.h"
 #include <stdlib.h>
 
-int cmd_levels(const char *csv_path) {
+int cmd_levels(const char *csv_path) 
+
+{
     FILE *csv = open_csv(csv_path,
         "working_set_bytes,ns_per_access,cycles_per_access,reps");
     if (csv_path && !csv) return 1;
 
-    const size_t stride = 64;
-    const size_t min_ws = 1024;
-    const size_t max_ws = 256u * 1024u * 1024u;
-    const size_t min_accesses = 16u * 1024u * 1024u;
-    const double assumed_ghz = 2.5;
-    const int reps = 5;
+    const size_t stride = 64;    // one node per cache line, so every hop touches a new line
+    const size_t min_ws = 1024;       // start tiny: 1 KiB
+    const size_t max_ws = 256u * 1024u * 1024u;       // end huge: 256 MiB
+    const size_t min_accesses = 16u * 1024u * 1024u;  // at least 16M hops, so timing is accurate
+    const double assumed_ghz = 2.5;   // a guess, only used to convert ns to cycles
+    const int reps = 5;               // just a label written to the file
 
+     // Make the data 25% bigger each loop (small steps so we don't miss a cache edge)
     for (double ws_d = (double)min_ws; ws_d <= (double)max_ws; ws_d *= 1.25) {
-        size_t ws = (size_t)ws_d;
-        if (ws > max_ws) break;
+        size_t ws = (size_t)ws_d;     // decimal -> whole number of bytes
+        if (ws > max_ws) break;       // never go past the limit
 
-        size_t n_nodes = ws / stride;
-        if (n_nodes < 2) continue;
+        size_t n_nodes = ws / stride; // how many pieces fit
+        if (n_nodes < 2) continue;    // need 2+ pieces to make a loop
 
-        size_t alloc_size = n_nodes * stride;
-        if (alloc_size < 4096) alloc_size = 4096;
+        size_t alloc_size = n_nodes * stride;      // bytes we need
+        if (alloc_size < 4096) alloc_size = 4096;  // at least one page
 
+         // Ask for memory that starts on a neat boundary
         void *buf = alloc_aligned(4096, alloc_size);
-        if (!buf) {
+        if (!buf) {                   // out of memory: print error, clean up, quit
             fprintf(stderr, "Memory allocation failed for %zu bytes\n", ws);
             if (csv) fclose(csv);
             return 1;
         }
 
+        // Link pieces in RANDOM order so the CPU can't guess ahead
         void *start = build_chain(buf, n_nodes, stride);
-        if (!start) {
+        if (!start) {                 // failed: free memory, close file, quit
             fprintf(stderr, "Could not build pointer chain for %zu bytes\n", ws);
             free_aligned(buf);
             if (csv) fclose(csv);
             return 1;
         }
 
+         // Do 16M hops, or one full trip through every piece (whichever is bigger)
         size_t accesses = n_nodes < min_accesses ? min_accesses : n_nodes;
         double ns = chase_ns_per_access(start, accesses);
         double cycles = ns * assumed_ghz;
 
+        // Time the hops: average nanoseconds per hop
         printf("%zu,%.3f,%.3f,%d\n", ws, ns, cycles, reps);
         if (csv) {
-            fprintf(csv, "%zu,%.3f,%.3f,%d\n", ws, ns, cycles, reps);
+            fprintf(csv, "%zu,%.3f,%.3f,%d\n", ws, ns, cycles, reps);   // convert ns to cycles
         }
 
-        free_aligned(buf);
+        free_aligned(buf);   // give memory back; next loop needs a bigger chunk
     }
 
     if (csv) fclose(csv);
